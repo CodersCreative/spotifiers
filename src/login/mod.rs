@@ -1,8 +1,15 @@
-use playwright_rs::{Cookie, Playwright};
+use crate::{SPOTIFIERS_CONFIG, error::SpotifiersError};
+use playwright_rs::{Cookie, Playwright, protocol::BrowserContextOptionsBuilder};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 
-use crate::error::SpotifiersError;
+const SPOTIFY_LOGIN_URL: &str = "https://accounts.spotify.com/login";
+const SPOTIFY_HOME_URL: &str = "https://open.spotify.com/";
 
-#[derive(Default)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub enum LoginState {
     #[default]
     NotLoggedIn,
@@ -11,9 +18,6 @@ pub enum LoginState {
         expiry: Option<f64>,
     },
 }
-
-const SPOTIFY_LOGIN_URL: &str = "https://accounts.spotify.com/login";
-const SPOTIFY_HOME_URL: &str = "https://open.spotify.com/";
 
 impl LoginState {
     #[inline]
@@ -32,20 +36,58 @@ impl LoginState {
             .unwrap_or(Self::NotLoggedIn)
     }
 
+    #[inline]
+    pub async fn load_or_login(&mut self) -> Result<(), SpotifiersError> {
+        match confy::load(SPOTIFIERS_CONFIG, Some("login")) {
+            Err(_) | Ok(LoginState::NotLoggedIn) => self.login().await,
+            Ok(x) => {
+                *self = x;
+                Ok(())
+            }
+        }
+    }
+
     pub async fn login(&mut self) -> Result<(), SpotifiersError> {
         let playwright = Playwright::launch().await?;
-        let browser = playwright.chromium().launch_persistent_context("").await?;
-        let page = if let Some(first) = browser.pages().first() {
-            first.clone()
-        } else {
-            browser.new_page().await?
-        };
+        let mut path = confy::get_configuration_file_path(SPOTIFIERS_CONFIG, None)?;
+        if path.is_file() {
+            let _ = path.pop();
+        }
+        fs::create_dir_all(path.clone())?;
 
+        let browser = playwright
+            .chromium()
+            .launch_persistent_context_with_options(
+                path.display().to_string(),
+                BrowserContextOptionsBuilder::default()
+                    .headless(false)
+                    .build(),
+            )
+            .await?;
+
+        if let x @ Self::LoggedIn { .. } =
+            Self::get_sp_dc(browser.cookies(Some(&[SPOTIFY_HOME_URL])).await?)
+        {
+            confy::store(SPOTIFIERS_CONFIG, Some("login"), x.clone())?;
+            *self = x;
+            return Ok(());
+        }
+
+        let page = browser.new_page().await?;
         let _ = page.goto(SPOTIFY_LOGIN_URL, None).await?;
+        let started = Instant::now();
 
-        match Self::get_sp_dc(browser.cookies(Some(&[SPOTIFY_HOME_URL])).await?) {
-            Self::NotLoggedIn => {}
-            x => *self = x,
+        while started.elapsed().as_secs() < 300 {
+            match Self::get_sp_dc(browser.cookies(Some(&[SPOTIFY_HOME_URL])).await?) {
+                Self::NotLoggedIn => {}
+                x => {
+                    confy::store(SPOTIFIERS_CONFIG, Some("login"), x.clone())?;
+                    *self = x;
+                    return Ok(());
+                }
+            }
+
+            std::thread::sleep(Duration::from_secs(1));
         }
 
         Ok(())
