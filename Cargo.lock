@@ -1071,6 +1071,7 @@ version = "0.1.0"
 dependencies = [
  "confy",
  "playwright-rs",
+ "regex",
  "serde",
  "thiserror",
  "tokio",

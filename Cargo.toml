@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 confy = { version = "2.0.0", default-features = false, features = ["ron_conf"] }
 playwright-rs = "0.14.0"
+regex = "1.12.4"
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.18"
 tokio = { version = "1.52.3", features = ["full"] }

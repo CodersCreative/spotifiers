@@ -8,4 +8,6 @@ pub enum SpotifiersError {
     Confy(#[from] confy::ConfyError),
     #[error("IO Error : {0}")]
     Io(#[from] std::io::Error),
+    #[error("Url Error : {0}")]
+    Url(String),
 }
